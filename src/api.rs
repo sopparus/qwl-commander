@@ -14,7 +14,8 @@ pub enum Request {
     Page(Page),
     Login(String, String),
     Exchange(String, String),
-    Heartbeat,
+    Heartbeat(Option<u64>),
+    Report(u64),
     Ping,
     Join(Search),
     Leave,
@@ -28,6 +29,8 @@ pub enum Update {
     User(Value),
     State(Value, Value),
     Session(Value),
+    Report(u64, Value),
+    Left,
     Pings(Value),
     LoggedOut,
 }
@@ -242,10 +245,26 @@ impl Api {
                 }
                 self.identify(true, notify)?
             }
-            Heartbeat => {
+            Heartbeat(active) => {
                 let beat = self.heartbeat()?;
-                let session = self.current_match(&beat)?;
+                let mut session = self.current_match(&beat)?;
+                // Sometimes the queue row disappears before the final poll.
+                if session.is_null()
+                    && beat["status"] == "idle"
+                    && let Some(id) = active
+                    && let Ok(last) = self.get(&format!("/session/{id}"))
+                    && ended(&last)
+                {
+                    session = last;
+                }
                 Update::State(beat, session)
+            }
+            Report(id) => {
+                let mut data = self.get(&format!("/matches/{id}")).unwrap_or_default();
+                if data["id"] != id {
+                    data = Value::Null;
+                }
+                Update::Report(id, data)
             }
             Ping => Update::Pings(self.ping()?),
             Join(search) => {
@@ -284,7 +303,7 @@ impl Api {
             Leave => {
                 self.post("/queue/leave", json!({}))?;
                 self.own_search = None;
-                Update::State(json!({"status":"idle"}), Value::Null)
+                Update::Left
             }
             Session(id, action, body) => {
                 Update::Session(self.post(&format!("/session/{id}/{action}"), body)?)

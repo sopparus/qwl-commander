@@ -7,12 +7,57 @@ pub enum Cue {
     Stop,
 }
 
-pub fn play() -> Option<Player> {
-    let path = std::env::current_exe().ok()?.with_file_name("ready.mp3");
-    if !path.is_file() {
-        return None;
+const ORGAN: &[u8] = include_bytes!("../assets/ready.mp3");
+
+// Both MCI and the Linux players need a path. Close the player before
+// removing its temporary file, including on early exits during playback.
+pub struct Playback {
+    _player: Player,
+    _clip: Option<Clip>,
+}
+struct Clip(std::path::PathBuf);
+impl Clip {
+    fn create() -> Option<Self> {
+        use std::io::Write;
+        let mut bytes = [0u8; 16];
+        aws_lc_rs::rand::fill(&mut bytes).ok()?;
+        let path =
+            std::env::temp_dir().join(format!("qwl-{:032x}.mp3", u128::from_le_bytes(bytes)));
+        let mut file = std::fs::File::create_new(&path).ok()?;
+        let clip = Self(path);
+        let result = file.write_all(ORGAN);
+        drop(file);
+        result.ok()?;
+        Some(clip)
     }
-    Player::start(&path)
+}
+impl Drop for Clip {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn play() -> Option<Playback> {
+    let path = std::env::current_exe().ok()?.with_file_name("ready.mp3");
+    let clip = if path.is_file() {
+        None
+    } else {
+        Some(Clip::create()?)
+    };
+    let player = Player::start(clip.as_ref().map_or(&path, |c| &c.0))?;
+    Some(Playback {
+        _player: player,
+        _clip: clip,
+    })
+}
+
+#[test]
+fn embedded_sound_has_a_temporary_lifetime() {
+    let clip = Clip::create().unwrap();
+    let path = clip.0.clone();
+    assert_eq!(std::fs::read(&path).unwrap().as_slice(), ORGAN);
+    drop(clip);
+    assert!(!path.exists());
 }
 
 #[cfg(windows)]

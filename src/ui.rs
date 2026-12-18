@@ -1,4 +1,5 @@
 mod dial;
+mod report;
 use crate::{App, CONTINENTS, Dialog, MODES, Page, clipboard, rows, txt};
 use crate::{Search, search};
 use crossterm::{
@@ -722,7 +723,10 @@ fn ping_view(a: &App) -> Panels {
     p
 }
 
-fn match_view(a: &App, w: usize, h: usize) -> Panels {
+fn match_view(a: &App, w: usize, r: usize, h: usize) -> Panels {
+    if a.stage() == "finished" && a.wheel.is_none() {
+        return report::render(a, w, r);
+    }
     let mut p = room(a);
     let Some(wheel) = &a.wheel else { return p };
     let spin = wheel.frame();
@@ -958,7 +962,7 @@ fn frame(a: &App, busy: &str, width: usize, height: usize) -> Frame {
     let right = width - left;
     let mut p = match a.page {
         Page::Queue => queue_view(a, left - 4, right - 4),
-        Page::Match => match_view(a, left - 4, height - 5),
+        Page::Match => match_view(a, left - 4, right - 4, height - 5),
         Page::Ping => ping_view(a),
         _ => listing(a, left - 4, right - 4),
     };

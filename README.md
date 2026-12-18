@@ -4,6 +4,8 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 [Download for Windows x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl.exe) · [Download for Linux x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl-linux-x64) · [Releases and checksums](https://github.com/sopparus/qwl-commander/releases)
 
+**Resource use** · In one WSL2 run (v0.2.0, Core i7-1165G7, 88×26 terminal), the guest queue screen averaged **0.013% of one core and 6.7 MiB RSS** over 60 seconds with live counts. Three map spins averaged **0.86% and 7.2 MiB** over 12 seconds. We summed CPU time across both client threads via `/proc/<pid>/task/*/schedstat` and sampled process RSS from `smaps_rollup` every 250 ms, excluding the terminal.
+
 ![Mode selection with Ranked 4on4 highlighted and seven players waiting in Europe](docs/modes.png)
 
 ## Quick start
@@ -15,7 +17,7 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 ![Active 4on4 match showing the first map, DM3, and shortcuts for ezQuake and Discord](docs/match-room.png)
 
-*Both screenshots use sample data from a local match.*
+*The screenshots use sample data from a local match.*
 
 Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is recommended. The app reconnects to https://qwleague.com with your saved session, or starts as a guest. Choose `--dev` for dev.qwleague.com or `--local 8001` for a loopback development API. Use test credentials on local servers.
 
@@ -34,6 +36,7 @@ Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is r
 | S | Preview a three-map spin in F7 when there is no live match |
 | Space | During the map draw, reveal the entire series immediately or close the preview |
 | C | In F7, copy the full private connect command with your match token and route. Paste it into the ezQuake console and press Enter |
+| O | Open the full web report for a finished match from F7 |
 | V | In F7, open the team voice channel in the Discord app when QWLeague provides the link |
 | F8 | Measure and submit UDP pings when signed in and idle, or view the last readings during a search or match |
 | F9 | Refresh the current page and match status |
@@ -51,11 +54,21 @@ In the ladder, green W, red L and teal D indicate wins, losses and draws. The ne
 
 This version covers solo matchmaking with the account's existing continent and ping cap. Set these on the website first. Party management and tournament vetoes still use the website. As in the web client there is one queue entry per account. Avoid simultaneous searches from two devices. The API cannot distinguish identical searches. If the connection drops during shutdown, check the queue on the website.
 
+## Match report
+
+At the end of a match, F7 shows the final score with your team first, each map’s result, and a scoreboard sorted by frags within each team. K and D are kills and deaths. The highlighted row is yours. Totals include each played map once. Unplayed deciders and maps awarded by forfeit add no stats. Points stay hidden during placement and in unrated games.
+
+![A 2–1 victory with per-map scores, both teams, points and personal totals](docs/report.png)
+
+Press **O** for the full QWLeague report, **F3** to play again or **Enter** to dismiss the result. If detailed stats are delayed, the client shows the session result and retries once. **F9** refreshes it manually.
+
 ## Ready sound
 
-Place a local MP3 named `ready.mp3` beside the executable. It plays once when a new ready check requires your response. Press Enter to accept or D then Y to decline. Responding stops the sound. F7 then T plays a preview outside a match, without joining a queue.
+The ready alert is built into both downloads. It plays once when a new ready check requires your response. Press Enter to accept or D then Y to decline. Responding stops the sound. Press **F7** then **T** outside a match to test it. To override the built-in alert, put your own `ready.mp3` beside the executable.
 
-Windows uses its built-in media player API. Linux uses an installed mpg123, gst-play-1.0, ffplay or mpv. If the file is absent or no player starts, the client uses the terminal bell. The sound is a local preference, separate from the source archive.
+Windows uses its built-in media API. Linux uses an installed mpg123, gst-play-1.0, ffplay or mpv. If no player starts, the client uses the terminal bell. The embedded clip is written to a temporary file for playback and removed when the player closes.
+
+Organ recording by SandroMaster Music, [Baseball / Hockey Charge Stadium Organ Theme](https://www.youtube.com/watch?v=vb19d08Lnec). Playback is local and requires no YouTube connection.
 
 ## Voting and the map wheel
 

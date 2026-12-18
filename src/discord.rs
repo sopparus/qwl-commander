@@ -18,7 +18,7 @@ fn challenge(verifier: &str) -> String {
 }
 
 #[cfg(windows)]
-fn open_url(url: &str) -> bool {
+pub(crate) fn open_url(url: &str) -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let address: Vec<_> = url.encode_utf16().chain([0]).collect();
@@ -37,7 +37,7 @@ fn open_url(url: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn open_url(url: &str) -> bool {
+pub(crate) fn open_url(url: &str) -> bool {
     use std::process::{Command, Stdio};
     let programs: &[&str] = if cfg!(target_os = "macos") {
         &["/usr/bin/open"]

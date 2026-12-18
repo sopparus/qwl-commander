@@ -76,6 +76,8 @@ struct App {
     user: Value,
     beat: Value,
     session: Value,
+    report: Option<Value>,
+    report_retried: bool,
     wheel: Option<Wheel>,
     cue: Option<Cue>,
     pings: Vec<Value>,
@@ -101,6 +103,8 @@ impl App {
             user: Value::Null,
             beat: Value::Null,
             session: Value::Null,
+            report: None,
+            report_retried: false,
             wheel: None,
             cue: None,
             pings: vec![],
@@ -168,6 +172,13 @@ impl App {
     }
     fn stage(&self) -> &str {
         txt(&self.session["status"])
+    }
+    fn report_id(&self) -> Option<u64> {
+        if self.stage() == "finished" {
+            self.session["recorded_match_id"].as_u64()
+        } else {
+            None
+        }
     }
     fn in_match(&self) -> bool {
         !self.session.is_null() && !ended(&self.session)
@@ -311,6 +322,10 @@ impl App {
                 }
             }
             K::F(9) | K::Char('r') => {
+                if self.page == Page::Match && self.stage() == "finished" {
+                    self.report = None;
+                    self.report_retried = false;
+                }
                 self.next_stats = Instant::now();
                 self.next_page = Instant::now();
                 self.next_beat = Instant::now();
@@ -344,6 +359,14 @@ impl App {
                 self.error.clear();
             }
             K::Char(' ') if self.wheel.is_some() => self.wheel = None,
+            K::Char('o') if self.page == Page::Match && self.report_id().is_some() => {
+                self.error.clear();
+                if let Some(id) = self.report_id()
+                    && !discord::open_url(&format!("{}/matchreport/{id}", self.base))
+                {
+                    self.error = "Could not open match report".into();
+                }
+            }
             K::Char('v') if self.page == Page::Match && !ctrl => {
                 self.status.clear();
                 self.error.clear();
@@ -448,6 +471,13 @@ impl App {
     }
 
     fn set_session(&mut self, s: Value) {
+        if self.session["id"] != s["id"]
+            || self.session["recorded_match_id"] != s["recorded_match_id"]
+            || s["status"] != "finished"
+        {
+            self.report = None;
+            self.report_retried = false;
+        }
         let needs_ready = s["status"] == "ready_check" && !self.accepted(&s);
         if self.stage() == "ready_check" && !needs_ready {
             self.cue = Some(Cue::Stop);
@@ -494,6 +524,15 @@ impl App {
                 *self = Self::new(self.base.clone());
                 self.cue = Some(Cue::Stop);
             }
+            Update::Report(id, data) => {
+                if self.report_id() == Some(id) {
+                    self.report = Some(data);
+                }
+            }
+            Update::Left => {
+                self.set_session(Value::Null);
+                self.update(Update::State(json!({"status":"idle"}), Value::Null));
+            }
             Update::State(beat, session) => {
                 let waiting = beat["status"] == "waiting";
                 if self.waiting() != waiting {
@@ -517,7 +556,19 @@ impl App {
                     }
                 }
                 self.beat = beat;
-                self.set_session(session);
+                if self.stage() == "finished"
+                    && !self.report_retried
+                    && self.report.as_ref().is_some_and(Value::is_null)
+                {
+                    self.report_retried = true;
+                    self.report = None;
+                }
+                if !(self.stage() == "finished"
+                    && self.beat["status"] == "idle"
+                    && session.is_null())
+                {
+                    self.set_session(session);
+                }
             }
             Update::Session(session) => {
                 self.set_session(session);
@@ -552,7 +603,18 @@ impl App {
                 } else {
                     10
                 });
-            return Some(Request::Heartbeat);
+            let active = if self.stage() == "active" {
+                self.session["id"].as_u64()
+            } else {
+                None
+            };
+            return Some(Request::Heartbeat(active));
+        }
+        if self.page == Page::Match
+            && self.report.is_none()
+            && let Some(id) = self.report_id()
+        {
+            return Some(Request::Report(id));
         }
         if now >= self.next_stats {
             self.next_stats = now
@@ -667,14 +729,14 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
                 if player.is_none() {
                     print!("\x07");
                     if !app.in_match() {
-                        app.error = "Check ready.mp3 and your local MP3 player".into();
+                        app.error = "Unable to play alert. Check your local MP3 player".into();
                     }
                 }
             }
         }
         if !in_flight && let Some(request) = app.request() {
             busy = match &request {
-                Request::Page(_) | Request::Heartbeat => "",
+                Request::Page(_) | Request::Heartbeat(_) | Request::Report(_) => "",
                 Request::Ping => "Measuring UDP round trips...",
                 Request::Join(..) => "Checking ping and joining queue...",
                 Request::Restore => "Checking saved session...",
@@ -882,7 +944,7 @@ mod tests {
         press(&mut a, K::Enter);
         assert!(matches!(a.request(), Some(Request::Join(s)) if s.quick==["4on4"]));
         a.update(Update::State(json!({"status":"waiting"}), Value::Null));
-        assert!(matches!(a.request(), Some(Request::Heartbeat)));
+        assert!(matches!(a.request(), Some(Request::Heartbeat(None))));
         press(&mut a, K::Char('x'));
         press(&mut a, K::Esc);
         assert!(a.pending.is_none());
