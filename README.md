@@ -4,7 +4,7 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 [Download for Windows x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl.exe) · [Download for Linux x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl-linux-x64) · [Releases and checksums](https://github.com/sopparus/qwl-commander/releases)
 
-![4on4 map wheel with DM3 selected for the first of three maps](docs/preview.png)
+![Mode selection with Ranked 4on4 highlighted and seven players waiting in Europe](docs/modes.png)
 
 ## Quick start
 
@@ -13,7 +13,9 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 3. Press **F3**, choose a mode and press **Enter** to queue. Press **Enter** again to accept when a match is found.
 4. Vote with **P** and **B**. When the game server is ready, press **C** and paste the command into the ezQuake console. Use **V** to open team voice if available.
 
-To try the map wheel without signing in or joining a queue, press **F7** then **S**.
+![Active 4on4 match showing the first map, DM3, and shortcuts for ezQuake and Discord](docs/match-room.png)
+
+*Both screenshots use sample data from a local match.*
 
 Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is recommended. The app reconnects to https://qwleague.com with your saved session, or starts as a guest. Choose `--dev` for dev.qwleague.com or `--local 8001` for a loopback development API. Use test credentials on local servers.
 
@@ -41,7 +43,7 @@ Digits 1–9 also work. Esc closes a dialog or returns to the queue. Ctrl+U clea
 
 ## Finding a match
 
-The top bar shows the total number of people searching worldwide. F3 opens Play. The Ranked and Quick Play rows show players searching on your home continent and the number of seats in a match. A full row does not guarantee a match as ping limits and skill also matter. The ladder's queue count follows the continent you are viewing. Actual searches use the account's home continent.
+The top bar shows the total number of people searching worldwide. QWLeague reports counts for each queue and keeps player names private while searching. F3 opens Play. The Ranked and Quick Play rows show players searching on your home continent and the number of seats in a match. A full row does not guarantee a match as ping limits and skill also matter. The ladder's queue count follows the continent you are viewing. Actual searches use the account's home continent.
 
 Press Enter for the highlighted mode. To search several modes, mark each with Space, including modes in both pools if desired. The right pane lists the modes that Enter will submit. Esc clears marks. Each person counts once in the worldwide total and once in each applicable row. During a search, the header shows elapsed time and the rows marked [>] are the modes the server reports. Press X then Y to cancel. A completed or aborted match is available with F7 and does not prevent a new search.
 
