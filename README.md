@@ -4,7 +4,7 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 [Download for Windows x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl.exe) · [Download for Linux x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl-linux-x64) · [Releases and checksums](https://github.com/sopparus/qwl-commander/releases)
 
-**Resource use** · In one WSL2 run (v0.2.0, Core i7-1165G7, 88×26 terminal), the guest queue screen averaged **0.013% of one core and 6.7 MiB RSS** over 60 seconds with live counts. Three map spins averaged **0.86% and 7.2 MiB** over 12 seconds. We summed CPU time across both client threads via `/proc/<pid>/task/*/schedstat` and sampled process RSS from `smaps_rollup` every 250 ms, excluding the terminal.
+**Resource use** · QWL Commander v0.2.0 averaged **0.026% of one CPU core and 5.4 MiB RAM** over 20 seconds in a simulated active 4on4 match (WSL2, i7-1165G7, 88×26 terminal). We summed CPU time across both client threads and sampled RSS every 250 ms, excluding ezQuake and the terminal.
 
 ![Mode selection with Ranked 4on4 highlighted and seven players waiting in Europe](docs/modes.png)
 
