@@ -4,7 +4,7 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 [Download for Windows x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl.exe) · [Download for Linux x64](https://github.com/sopparus/qwl-commander/releases/latest/download/qwl-linux-x64) · [Releases and checksums](https://github.com/sopparus/qwl-commander/releases)
 
-![QWL Commander preview showing DM3 under the pointer in the first of three map draws](docs/preview.svg)
+![QWL Commander preview showing DM3 under the pointer in the first of three map draws](docs/preview.png)
 
 ## Quick start
 
