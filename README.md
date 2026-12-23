@@ -29,8 +29,9 @@ Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is r
 | F2 | Open sign-in or sign out. Inside sign-in press F3 for Discord, or enter a username/email and password |
 | F3 | Play. Select a mode with ↑ ↓ and press Enter to find a match. Space marks multiple modes. X then Y cancels the search |
 | F4 | Browse live games when signed in. C copies the QTV console command when a stream is available |
-| F5 | Browse the top 50. Use ← → for mode, Tab for continent and F3 to open Play |
-| F6 | Browse the last 30 matches |
+| F5 | Browse the full ladder. Use ← → for mode, Tab for continent and F3 to open Play |
+| F6 | Browse all finished matches, newest first |
+| ↑ ↓, PgUp, PgDn, Home, End | Move through a list. The ladder and match history load more rows as you pass the end of a page, and the title shows your position |
 | F7 | Open the match room. Enter accepts a ready check. D and Y decline. P and B toggle map picks and bans |
 | T | In F7 outside a match, test the local ready sound. Esc stops the preview |
 | S | Preview a three-map spin in F7 when there is no live match |
