@@ -28,13 +28,17 @@ fn txt(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+const LADDER_ROWS: usize = 50;
+const RECENT_ROWS: usize = 30;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
     #[default]
     Queue,
     Live,
-    Ladder(usize, usize),
-    Recent,
+    // The last field is the offset of the first loaded row.
+    Ladder(usize, usize, usize),
+    Recent(usize),
     Match,
     Ping,
 }
@@ -43,12 +47,27 @@ impl Page {
         match self {
             Self::Queue => "/queue/stats".into(),
             Self::Live => "/active-games".into(),
-            Self::Ladder(m, c) => format!(
-                "/leaderboard?mode={}&region={}&limit=50",
+            Self::Ladder(m, c, offset) => format!(
+                "/leaderboard?mode={}&region={}&limit={LADDER_ROWS}&offset={offset}",
                 MODES[m], CONTINENTS[c]
             ),
-            Self::Recent => "/matches?limit=30".into(),
+            Self::Recent(offset) => format!("/matches?limit={RECENT_ROWS}&offset={offset}"),
             _ => unreachable!(),
+        }
+    }
+    /// Offset and page size for lists the server returns in pages.
+    fn paging(self) -> Option<(usize, usize)> {
+        match self {
+            Self::Ladder(_, _, offset) => Some((offset, LADDER_ROWS)),
+            Self::Recent(offset) => Some((offset, RECENT_ROWS)),
+            _ => None,
+        }
+    }
+    fn at(self, offset: usize) -> Self {
+        match self {
+            Self::Ladder(m, c, _) => Self::Ladder(m, c, offset),
+            Self::Recent(_) => Self::Recent(offset),
+            other => other,
         }
     }
 }
@@ -124,6 +143,39 @@ impl App {
             _ => rows(&self.data["items"]).len(),
         }
     }
+    fn offset(&self) -> usize {
+        self.page.paging().map_or(0, |(offset, _)| offset)
+    }
+    /// Rows in the whole list, including pages that are not loaded.
+    fn total(&self) -> usize {
+        let loaded = self.offset() + self.count();
+        match self.page.paging() {
+            Some(_) => self.data["total"].as_u64().map_or(loaded, |n| n as usize),
+            None => loaded,
+        }
+    }
+    /// Select a row by its position in the whole list, loading its page if needed.
+    fn select(&mut self, row: usize) {
+        let row = row.min(self.total().saturating_sub(1));
+        let Some((offset, size)) = self.page.paging() else {
+            self.cursor = row;
+            return;
+        };
+        if self.data.is_null() {
+            return;
+        }
+        let start = row / size * size;
+        if start != offset {
+            self.show(self.page.at(start));
+        }
+        self.cursor = row - start;
+    }
+    fn clamp_cursor(&mut self) {
+        // While a page loads, keep the row it was opened for.
+        if self.page.paging().is_none() || !self.data.is_null() {
+            self.cursor = self.cursor.min(self.count().saturating_sub(1));
+        }
+    }
     fn show(&mut self, page: Page) {
         if self.page == Page::Match && !self.in_match() {
             self.cue = Some(Cue::Stop);
@@ -138,7 +190,7 @@ impl App {
                 (0..QUEUES)
                     .find(|&i| current.contains(i))
                     .unwrap_or(self.queue_cursor)
-            } else if let Page::Ladder(mode, _) = self.page
+            } else if let Page::Ladder(mode, ..) = self.page
                 && self.marks.empty()
             {
                 mode
@@ -272,6 +324,7 @@ impl App {
             K::Char(ch) => K::Char(ch.to_ascii_lowercase()),
             other => other,
         };
+        let row = self.offset() + self.cursor;
         match k {
             K::Char('q') => return false,
             K::F(1) | K::Char('?') => self.dialog = Some(Dialog::Help),
@@ -304,9 +357,9 @@ impl App {
                 } else {
                     0
                 };
-                self.show(Page::Ladder(m, c));
+                self.show(Page::Ladder(m, c, 0));
             }
-            K::F(6) => self.show(Page::Recent),
+            K::F(6) => self.show(Page::Recent(0)),
             K::F(7) => {
                 self.show(Page::Match);
                 self.next_beat = Instant::now();
@@ -332,19 +385,19 @@ impl App {
                 self.status.clear();
                 self.error.clear();
             }
-            K::Down | K::Char('j') => self.cursor += 1,
-            K::Up | K::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            K::Home => self.cursor = 0,
-            K::End => self.cursor = self.count().saturating_sub(1),
-            K::PageDown => self.cursor += 10,
-            K::PageUp => self.cursor = self.cursor.saturating_sub(10),
+            K::Down | K::Char('j') => self.select(row + 1),
+            K::Up | K::Char('k') => self.select(row.saturating_sub(1)),
+            K::Home => self.select(0),
+            K::End => self.select(usize::MAX),
+            K::PageDown => self.select(row + 10),
+            K::PageUp => self.select(row.saturating_sub(10)),
             K::Left | K::Right | K::Tab => {
-                if let Page::Ladder(m, c) = self.page {
+                if let Page::Ladder(m, c, _) = self.page {
                     let step = if k == K::Left { MODES.len() - 1 } else { 1 };
                     self.show(if k == K::Tab {
-                        Page::Ladder(m, (c + 1) % CONTINENTS.len())
+                        Page::Ladder(m, (c + 1) % CONTINENTS.len(), 0)
                     } else {
-                        Page::Ladder((m + step) % MODES.len(), c)
+                        Page::Ladder((m + step) % MODES.len(), c, 0)
                     });
                 }
             }
@@ -428,7 +481,7 @@ impl App {
             _ if self.page == Page::Match && !busy => self.match_key(k),
             _ => {}
         }
-        self.cursor = self.cursor.min(self.count().saturating_sub(1));
+        self.clamp_cursor();
         true
     }
     fn match_key(&mut self, k: K) {
@@ -510,6 +563,10 @@ impl App {
             Update::Data(Page::Queue, data) => self.stats = data,
             Update::Data(page, data) if self.page == page => {
                 self.data = data;
+                if self.count() == 0 && self.offset() > 0 {
+                    // The list shrank since this page was opened.
+                    self.select(usize::MAX);
+                }
             }
             Update::Data(..) => {}
             Update::User(user) => {
@@ -585,7 +642,7 @@ impl App {
                 }
             }
         }
-        self.cursor = self.cursor.min(self.count().saturating_sub(1));
+        self.clamp_cursor();
     }
     fn feed(&self) -> bool {
         !matches!(self.page, Page::Queue | Page::Match | Page::Ping)
@@ -928,7 +985,7 @@ mod tests {
                 json!({"id":11,"status":status}),
             ));
             assert!(a.page == Page::Queue && !a.in_match());
-            a.show(Page::Ladder(2, 0));
+            a.show(Page::Ladder(2, 0, 0));
             press(&mut a, K::Enter);
             assert!(a.page == Page::Queue && a.cursor == 2 && a.pending.is_none());
             press(&mut a, K::Enter);
@@ -967,5 +1024,52 @@ mod tests {
         assert!(
             matches!(a.request(),Some(Request::Session(42,"vote",v)) if v==json!({"map":"dm4","kind":"pick"}))
         );
+    }
+
+    #[test]
+    fn long_lists_page_through_every_row() {
+        fn load(a: &mut App, total: usize) {
+            let page = a.page;
+            let (offset, size) = page.paging().unwrap();
+            let items: Vec<_> = (offset..total.min(offset + size))
+                .map(|id| json!({ "id": id }))
+                .collect();
+            a.update(Update::Data(page, json!({"items":items,"total":total})));
+        }
+        let mut a = App::new(SITE.into());
+        press(&mut a, K::F(6));
+        assert_eq!(a.page.path(), "/matches?limit=30&offset=0");
+        press(&mut a, K::Down);
+        assert_eq!(a.cursor, 0);
+        load(&mut a, 65);
+        for _ in 0..29 {
+            press(&mut a, K::Down);
+        }
+        assert!(a.page == Page::Recent(0) && a.cursor == 29);
+        press(&mut a, K::Down);
+        assert!(a.page == Page::Recent(30) && a.cursor == 0 && a.data.is_null());
+        load(&mut a, 65);
+        press(&mut a, K::PageUp);
+        assert!(a.page == Page::Recent(0) && a.cursor == 20);
+        // An unrelated update or a late reply must not move the selection.
+        a.update(Update::Data(Page::Queue, json!({})));
+        a.update(Update::Data(Page::Recent(30), json!({"items":[]})));
+        assert!(a.cursor == 20 && a.data.is_null());
+        load(&mut a, 65);
+        press(&mut a, K::End);
+        assert!(a.page == Page::Recent(60) && a.cursor == 4);
+        load(&mut a, 65);
+        press(&mut a, K::Down);
+        assert!(a.page == Page::Recent(60) && a.cursor == 4);
+        load(&mut a, 60);
+        assert!(a.page == Page::Recent(30) && a.cursor == 29);
+        load(&mut a, 60);
+        press(&mut a, K::Home);
+        assert!(a.page == Page::Recent(0) && a.cursor == 0);
+
+        a.show(Page::Ladder(2, 0, 50));
+        assert!(a.page.path().ends_with("&limit=50&offset=50"));
+        press(&mut a, K::Right);
+        assert!(a.page == Page::Ladder(3, 0, 0));
     }
 }

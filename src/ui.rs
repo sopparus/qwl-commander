@@ -165,7 +165,7 @@ impl Panels {
                 self.line(White, "      Space mark modes, X cancel");
                 self.line(White, "F4    Live games, C copies QTV");
                 self.line(White, "F5    Ladder   ← → mode, Tab area");
-                self.line(White, "F6    Latest 30 games");
+                self.line(White, "F6    Results  PgUp PgDn Home End");
                 self.line(White, "F7    Match   Enter ready, D decline");
                 self.line(White, "      P pick, B ban");
                 self.line(White, "      C connect line, V voice");
@@ -489,7 +489,7 @@ fn player(p: &mut Panels, v: &Value, pos: usize, w: usize) {
 }
 
 fn ladder_queue(p: &mut Panels, a: &App, w: usize) {
-    let Page::Ladder(m, region) = a.page else {
+    let Page::Ladder(m, region, _) = a.page else {
         return;
     };
     let area = CONTINENTS[region];
@@ -522,10 +522,10 @@ fn ladder_queue(p: &mut Panels, a: &App, w: usize) {
 
 fn listing(a: &App, l: usize, r: usize) -> Panels {
     let mut p = match a.page {
-        Page::Ladder(m, c) => Panels::new(
+        Page::Ladder(m, c, _) => Panels::new(
             &format!("{} ladder • {}", MODES[m], CONTINENTS[c].to_uppercase()),
             "Player",
-            "↑↓ Player   ← → Mode   Tab Continent   F3 Play   F9 Refresh",
+            "↑↓ PgUp PgDn Player   ← → Mode   Tab Continent   F3 Play",
         ),
         Page::Live => Panels::new(
             "Active games",
@@ -552,6 +552,15 @@ fn listing(a: &App, l: usize, r: usize) -> Panels {
         ladder_queue(&mut p, a, r);
         return p;
     }
+    let offset = a.offset();
+    if a.page.paging().is_some() {
+        p.left.push_str(&format!(
+            " • {}–{}/{}",
+            offset + 1,
+            offset + items.len(),
+            a.total()
+        ));
+    }
     if matches!(a.page, Page::Ladder(..)) {
         p.subtitle(&ladder_row(l, "#", "Player", "CC", "Pts", "Win%"));
     } else {
@@ -563,7 +572,7 @@ fn listing(a: &App, l: usize, r: usize) -> Panels {
                 let rank = if v["ranked"] == false {
                     "?".into()
                 } else {
-                    (i + 1).to_string()
+                    (offset + i + 1).to_string()
                 };
                 let pts = if v["ranked"] == false {
                     "—".into()
@@ -596,7 +605,7 @@ fn listing(a: &App, l: usize, r: usize) -> Panels {
     }
     let v = &items[a.cursor];
     if matches!(a.page, Page::Ladder(..)) {
-        player(&mut p, v, a.cursor + 1, r);
+        player(&mut p, v, offset + a.cursor + 1, r);
         ladder_queue(&mut p, a, r);
     } else if a.page == Page::Live {
         p.line(
@@ -1038,7 +1047,7 @@ fn frame(a: &App, busy: &str, width: usize, height: usize) -> Frame {
                 p.list.get(
                     if i == 0
                         && start > 0
-                        && matches!(a.page, Page::Ladder(..) | Page::Live | Page::Recent)
+                        && matches!(a.page, Page::Ladder(..) | Page::Live | Page::Recent(_))
                     {
                         0
                     } else {
@@ -1081,7 +1090,7 @@ fn frame(a: &App, busy: &str, width: usize, height: usize) -> Frame {
         Page::Queue => 3,
         Page::Live => 4,
         Page::Ladder(..) => 5,
-        Page::Recent => 6,
+        Page::Recent(_) => 6,
         Page::Match => 7,
         Page::Ping => 8,
     };
@@ -1165,7 +1174,7 @@ mod tests {
     #[test]
     fn ladder_keeps_alignment_form_and_live_counts() {
         let mut a = App::new(crate::SITE.into());
-        a.show(Page::Ladder(2, 0));
+        a.show(Page::Ladder(2, 0, 0));
         a.data = serde_json::json!({"items":[{"username":"Æ漢","country":"se","ranked":true,
             "wins":1,"losses":7,"matches":8,"elo":1344,"form":["L","W","D"],"form_delta":-8,"form_delta_games":3}]});
         a.stats = serde_json::json!({"waiting":9,"by_mode_continent":{"4on4":{"eu":3}},
@@ -1189,6 +1198,24 @@ mod tests {
         let p = queue_view(&a, 36, 36);
         assert!(p.list[3].1.ends_with("3 / 8"));
         assert!(p.list[10].1.ends_with("2 / 8"));
+    }
+
+    #[test]
+    fn later_pages_show_position_and_true_rank() {
+        let mut a = App::new(crate::SITE.into());
+        a.show(Page::Ladder(2, 0, 100));
+        let items: Vec<_> = (0..20)
+            .map(|i| serde_json::json!({"username":format!("p{i}"),"ranked":true}))
+            .collect();
+        a.data = serde_json::json!({"items":items,"total":120});
+        a.cursor = 19;
+        let plain: String = frame(&a, "", 68, 18)
+            .into_iter()
+            .flatten()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(plain.contains("4on4 ladder • EU • 101–120/120"), "{plain}");
+        assert!(plain.contains("120  p19") && plain.contains("Player • #120"));
     }
 
     #[test]
@@ -1272,8 +1299,8 @@ mod tests {
                 Page::Queue,
                 Page::Match,
                 Page::Live,
-                Page::Recent,
-                Page::Ladder(0, 0),
+                Page::Recent(0),
+                Page::Ladder(0, 0, 0),
                 Page::Ping,
             ] {
                 a.show(page);
