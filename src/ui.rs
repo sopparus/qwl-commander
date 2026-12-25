@@ -11,7 +11,6 @@ use crossterm::{
 };
 use serde_json::Value;
 use std::io::{self, Write, stdout};
-use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -840,11 +839,8 @@ fn room(a: &App) -> Panels {
     if matches!(a.stage(), "ready_check" | "banning")
         && let Some(end) = deadline.as_u64()
     {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        p.line(Yellow, format!("{} seconds left", end.saturating_sub(now)));
+        let left = end.saturating_sub(a.server_time());
+        p.line(Yellow, format!("{left} seconds left"));
     }
     for user in rows(&s["players"]) {
         let mark = if user["ready"] == true || user["ready"] == 1 {
@@ -1079,6 +1075,8 @@ fn frame(a: &App, busy: &str, width: usize, height: usize) -> Frame {
         (Bar, busy)
     } else if !a.error.is_empty() {
         (Red, a.error.as_str())
+    } else if let Some((_, message)) = &a.poll_error {
+        (Red, message.as_str())
     } else if !a.status.is_empty() {
         (Black, a.status.as_str())
     } else {
