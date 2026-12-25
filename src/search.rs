@@ -56,6 +56,15 @@ impl Search {
             pool.push(id.into());
         }
     }
+    /// Whether both cover the same modes. The server may list them in any order.
+    pub fn same(&self, other: &Self) -> bool {
+        let sorted = |list: &[String]| {
+            let mut list = list.to_vec();
+            list.sort();
+            list
+        };
+        sorted(&self.ranked) == sorted(&other.ranked) && sorted(&self.quick) == sorted(&other.quick)
+    }
     pub fn empty(&self) -> bool {
         self.ranked.is_empty() && self.quick.is_empty()
     }
@@ -79,6 +88,18 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_search_in_any_order() {
+        let mut mine = Search::default();
+        mine.toggle(2);
+        mine.toggle(0);
+        let beat = |modes: Value| Search::from_beat(&json!({"modes":modes}));
+        assert!(mine.same(&beat(json!(["1on1", "4on4"]))));
+        assert!(!mine.same(&beat(json!(["1on1"]))));
+        assert!(!mine.same(&Search::from_beat(
+            &json!({"modes":["1on1","4on4"],"quick_play":true})
+        )));
+    }
     #[test]
     fn cursor_is_only_used_without_marks() {
         let mut s = Search::default();

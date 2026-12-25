@@ -2,21 +2,22 @@ mod api;
 mod clipboard;
 mod discord;
 mod ping;
+mod quit;
 mod search;
 mod session_store;
 use search::{QUEUES, Search, ended};
 mod sound;
 mod ui;
-use sound::Cue;
+use sound::{Cue, Outcome};
 mod wheel;
 use wheel::Wheel;
 
 use api::{Api, Request, Update};
 use crossterm::event::{self, Event, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::{Value, json};
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::sync::{atomic::Ordering, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MODES: [&str; 5] = ["1on1", "2on2", "4on4", "aim", "4on4x"];
 const CONTINENTS: [&str; 4] = ["eu", "na", "oce", "sa"];
@@ -72,6 +73,26 @@ impl Page {
     }
 }
 
+/// Requests the client repeats by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Poll {
+    Restore,
+    Page(Page),
+    Heartbeat,
+    Report,
+}
+impl Poll {
+    fn of(request: &Request) -> Option<Self> {
+        match request {
+            Request::Restore => Some(Self::Restore),
+            Request::Page(page) => Some(Self::Page(*page)),
+            Request::Heartbeat(_) => Some(Self::Heartbeat),
+            Request::Report(_) => Some(Self::Report),
+            _ => None,
+        }
+    }
+}
+
 enum Dialog {
     Help,
     Discord(discord::SignIn),
@@ -103,6 +124,12 @@ struct App {
     dialog: Option<Dialog>,
     status: String,
     error: String,
+    // A failed poll. Its message goes away when the same poll works again.
+    poll_error: Option<(Poll, String)>,
+    // Set while a saved login could not be checked because of an outage.
+    next_restore: Option<Instant>,
+    // Server time in Unix seconds and when it was received.
+    clock: Option<(f64, Instant)>,
     next_page: Instant,
     next_beat: Instant,
     pending: Option<Request>,
@@ -130,6 +157,9 @@ impl App {
             dialog: None,
             status: String::new(),
             error: String::new(),
+            poll_error: None,
+            next_restore: None,
+            clock: None,
             next_page: Instant::now(),
             next_beat: Instant::now(),
             pending: None,
@@ -206,8 +236,7 @@ impl App {
         }
         self.page = page;
         self.next_page = Instant::now();
-        self.error.clear();
-        self.status.clear();
+        self.clear_messages();
     }
     fn login(&mut self) {
         self.dialog = Some(Dialog::Login {
@@ -241,6 +270,21 @@ impl App {
     fn home(&self) -> &str {
         self.user["pref_continent"].as_str().unwrap_or("eu")
     }
+    /// Deadlines are in server time, and the local clock may be wrong.
+    fn server_time(&self) -> u64 {
+        match self.clock {
+            Some((now, at)) => (now + at.elapsed().as_secs_f64()) as u64,
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        }
+    }
+    fn clear_messages(&mut self) {
+        self.status.clear();
+        self.error.clear();
+        self.poll_error = None;
+    }
     fn elapsed(&self) -> String {
         let secs = self
             .queued_since
@@ -249,8 +293,7 @@ impl App {
         format!("{:02}:{:02}", secs / 60, secs % 60)
     }
     fn action(&mut self, req: Request) {
-        self.error.clear();
-        self.status.clear();
+        self.clear_messages();
         if matches!(req, Request::Session(_, "ready" | "decline", _)) {
             self.cue = Some(Cue::Stop);
         }
@@ -283,8 +326,9 @@ impl App {
                     };
                 }
                 Dialog::Confirm(_, _) => {
-                    if k == K::Char('y') && !busy {
-                        if let Some(Dialog::Confirm(_, req)) = self.dialog.take() {
+                    if matches!(k, K::Char('y' | 'Y')) {
+                        // While busy, keep the question open for another try.
+                        if !busy && let Some(Dialog::Confirm(_, req)) = self.dialog.take() {
                             self.action(req);
                         }
                     } else {
@@ -382,8 +426,8 @@ impl App {
                 self.next_stats = Instant::now();
                 self.next_page = Instant::now();
                 self.next_beat = Instant::now();
-                self.status.clear();
-                self.error.clear();
+                self.next_restore = self.next_restore.map(|_| Instant::now());
+                self.clear_messages();
             }
             K::Down | K::Char('j') => self.select(row + 1),
             K::Up | K::Char('k') => self.select(row.saturating_sub(1)),
@@ -403,13 +447,11 @@ impl App {
             }
             K::Char('t') if self.page == Page::Match && !self.in_match() => {
                 self.cue = Some(Cue::Play);
-                self.error.clear();
-                self.status.clear();
+                self.clear_messages();
             }
             K::Char('s') if self.page == Page::Match && !self.in_match() => {
                 self.wheel = Some(Wheel::preview());
-                self.status.clear();
-                self.error.clear();
+                self.clear_messages();
             }
             K::Char(' ') if self.wheel.is_some() => self.wheel = None,
             K::Char('o') if self.page == Page::Match && self.report_id().is_some() => {
@@ -421,16 +463,14 @@ impl App {
                 }
             }
             K::Char('v') if self.page == Page::Match && !ctrl => {
-                self.status.clear();
-                self.error.clear();
+                self.clear_messages();
                 match discord::open_voice(&self.session) {
                     Ok(()) => self.status = "Opening team voice in Discord...".into(),
                     Err(message) => self.error = message.into(),
                 }
             }
             K::Char('c') => {
-                self.status.clear();
-                self.error.clear();
+                self.clear_messages();
                 let command = match self.page {
                     Page::Match => clipboard::connect(&self.session),
                     Page::Live => clipboard::qtv(&self.data["items"][self.cursor]),
@@ -558,11 +598,49 @@ impl App {
         }
         self.session = s;
     }
+    /// Apply the final reply to a request.
+    fn finish(&mut self, poll: Option<Poll>, result: Result<Update, String>, expired: bool) {
+        if expired {
+            self.update(Update::LoggedOut);
+        }
+        match result {
+            Ok(update) => {
+                if poll.is_some() && self.poll_error.as_ref().map(|(p, _)| *p) == poll {
+                    self.poll_error = None;
+                }
+                self.update(update);
+            }
+            Err(message) => match poll {
+                Some(poll) if !expired => {
+                    let retry = Instant::now() + Duration::from_secs(5);
+                    match poll {
+                        Poll::Restore => self.next_restore = Some(retry),
+                        Poll::Page(page) if page == self.page => self.next_page = retry,
+                        // The user has already left this page.
+                        Poll::Page(page) if page != Page::Queue => return,
+                        _ => {}
+                    }
+                    self.poll_error = Some((poll, message));
+                }
+                _ => self.error = message,
+            },
+        }
+    }
     fn update(&mut self, update: Update) {
         match update {
             Update::Data(Page::Queue, data) => self.stats = data,
             Update::Data(page, data) if self.page == page => {
+                let key = |v: &Value| [v["id"].clone(), v["username"].clone()];
+                let selected = key(&self.data["items"][self.cursor]);
                 self.data = data;
+                // Follow the selected game or player when a refresh moves it.
+                if selected.iter().any(|v| !v.is_null())
+                    && let Some(i) = rows(&self.data["items"])
+                        .iter()
+                        .position(|v| key(v) == selected)
+                {
+                    self.cursor = i;
+                }
                 if self.count() == 0 && self.offset() > 0 {
                     // The list shrank since this page was opened.
                     self.select(usize::MAX);
@@ -571,11 +649,15 @@ impl App {
             Update::Data(..) => {}
             Update::User(user) => {
                 self.user = user;
+                self.next_restore = None;
+                if matches!(self.dialog, Some(Dialog::Login { .. })) {
+                    self.dialog = None;
+                }
                 self.next_beat = Instant::now();
                 self.next_page = Instant::now();
                 self.status.clear();
             }
-            Update::Guest => {}
+            Update::Guest => self.next_restore = None,
             Update::Warning(message) => self.error = message,
             Update::LoggedOut => {
                 *self = Self::new(self.base.clone());
@@ -591,6 +673,9 @@ impl App {
                 self.update(Update::State(json!({"status":"idle"}), Value::Null));
             }
             Update::State(beat, session) => {
+                if let Some(now) = beat["now"].as_f64() {
+                    self.clock = Some((now, Instant::now()));
+                }
                 let waiting = beat["status"] == "waiting";
                 if self.waiting() != waiting {
                     self.next_stats = Instant::now();
@@ -653,6 +738,11 @@ impl App {
         if let Some(req) = self.pending.take() {
             return Some(req);
         }
+        // Wait while a sign-in form is open, so a retry never interrupts it.
+        if self.dialog.is_none() && self.next_restore.is_some_and(|at| now >= at) {
+            self.next_restore = None;
+            return Some(Request::Restore);
+        }
         if self.signed_in() && now >= self.next_beat {
             self.next_beat = now
                 + Duration::from_secs(if self.waiting() || self.in_match() {
@@ -713,6 +803,7 @@ fn main() -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(io::Error::other("Run qwl in a terminal"));
     }
+    quit::watch();
     let mut api = Api::new(&base);
     let closing = api.closing.clone();
     let (send, requests) = mpsc::channel();
@@ -741,7 +832,13 @@ fn main() -> io::Result<()> {
     drop(send);
     match cleanup.recv_timeout(Duration::from_secs(2)) {
         Ok(Ok(())) => {}
-        _ => eprintln!("Could not confirm cleanup. Check any active search in QWLeague."),
+        _ => {
+            // The terminal may be gone, which would make eprintln! panic.
+            let _ = writeln!(
+                io::stderr(),
+                "Could not confirm cleanup. Check any active search in QWLeague."
+            );
+        }
     }
     result
 }
@@ -754,19 +851,17 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
     let mut in_flight = false;
     let mut dirty = true;
     let mut busy = "";
-    loop {
+    let mut poll = None;
+    let mut restoring = false;
+    while !quit::requested() {
         while let Ok((result, finished, expired)) = recv.try_recv() {
             dirty = true;
-            if expired {
-                app.update(Update::LoggedOut);
-            }
-            match result {
-                Ok(update) => app.update(update),
-                Err(message) => app.error = message,
-            }
             if finished {
+                app.finish(poll.take(), result, expired);
                 in_flight = false;
                 busy = "";
+            } else if let Ok(update) = result {
+                app.update(update);
             }
         }
         if let Some(Dialog::Discord(flow)) = &mut app.dialog
@@ -779,16 +874,27 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
                 Err(message) => app.error = message,
             }
         }
+        let mut silent = false;
         if let Some(cue) = app.cue.take() {
             drop(player.take());
             if cue == Cue::Play {
                 player = sound::play();
-                if player.is_none() {
-                    print!("\x07");
-                    if !app.in_match() {
-                        app.error = "Unable to play alert. Check your local MP3 player".into();
-                    }
-                }
+                silent = player.is_none();
+            }
+        }
+        match player.as_mut().map(sound::Playback::outcome) {
+            Some(Outcome::Failed) => {
+                player = None;
+                silent = true;
+            }
+            Some(Outcome::Done) => player = None,
+            _ => {}
+        }
+        if silent {
+            dirty = true;
+            print!("\x07");
+            if !app.in_match() {
+                app.error = "Unable to play alert. Check your local MP3 player".into();
             }
         }
         if !in_flight && let Some(request) = app.request() {
@@ -796,10 +902,16 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
                 Request::Page(_) | Request::Heartbeat(_) | Request::Report(_) => "",
                 Request::Ping => "Measuring UDP round trips...",
                 Request::Join(..) => "Checking ping and joining queue...",
-                Request::Restore => "Checking saved session...",
+                // Later attempts run in the background.
+                Request::Restore if restoring => "",
+                Request::Restore => {
+                    restoring = true;
+                    "Checking saved session..."
+                }
                 Request::Login(..) | Request::Exchange(..) => "Signing in...",
                 _ => "Updating...",
             };
+            poll = Poll::of(&request);
             send.send(request)
                 .map_err(|_| io::Error::other("Network worker stopped"))?;
             in_flight = true;
@@ -820,11 +932,16 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
         if app.signed_in() {
             wake = wake.min(app.next_beat);
         }
+        if app.dialog.is_none()
+            && let Some(at) = app.next_restore
+        {
+            wake = wake.min(at);
+        }
         let mut wait = wake.saturating_duration_since(Instant::now());
         if in_flight || matches!(app.dialog, Some(Dialog::Discord(_))) {
             wait = Duration::from_millis(60);
         }
-        if countdown {
+        if countdown || (cfg!(unix) && player.is_some()) {
             wait = wait.min(Duration::from_secs(1));
         }
         if app.wheel.is_some() {
@@ -859,6 +976,7 @@ fn run(mut app: App, send: &mpsc::Sender<Request>, recv: mpsc::Receiver<Reply>) 
             _ => {}
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1071,5 +1189,95 @@ mod tests {
         assert!(a.page.path().ends_with("&limit=50&offset=50"));
         press(&mut a, K::Right);
         assert!(a.page == Page::Ladder(3, 0, 0));
+    }
+
+    #[test]
+    fn selection_follows_the_game_when_the_list_moves() {
+        let mut a = App::new(SITE.into());
+        a.user = json!({"username":"x"});
+        a.show(Page::Live);
+        let load = |a: &mut App, ids: &[u64]| {
+            let items: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+            a.update(Update::Data(Page::Live, json!({ "items": items })));
+        };
+        load(&mut a, &[1, 2, 3]);
+        press(&mut a, K::Down);
+        load(&mut a, &[2, 3]);
+        assert_eq!(a.cursor, 0);
+        load(&mut a, &[4, 5, 2]);
+        assert_eq!(a.cursor, 2);
+        load(&mut a, &[4, 5]);
+        assert_eq!(a.cursor, 1);
+        a.show(Page::Ladder(2, 0, 0));
+        let ladder = |names: [&str; 2]| json!({"items":names.map(|n| json!({"username":n}))});
+        a.update(Update::Data(a.page, ladder(["a", "b"])));
+        a.update(Update::Data(a.page, ladder(["b", "a"])));
+        assert_eq!(a.cursor, 1);
+    }
+
+    #[test]
+    fn confirm_accepts_capital_y_and_survives_busy() {
+        for key in ['y', 'Y'] {
+            let mut a = App::new(SITE.into());
+            a.dialog = Some(Dialog::Confirm("?", Request::Leave));
+            a.key(KeyEvent::new(K::Char(key), KeyModifiers::NONE), true);
+            assert!(a.pending.is_none() && a.dialog.is_some());
+            press(&mut a, K::Char(key));
+            assert!(matches!(a.pending, Some(Request::Leave)) && a.dialog.is_none());
+        }
+    }
+
+    #[test]
+    fn poll_errors_clear_when_that_poll_recovers() {
+        let fail = || Err("down".to_string());
+        let mut a = App::new(SITE.into());
+        a.show(Page::Recent(0));
+        let page = Some(Poll::Page(a.page));
+        let stats = Some(Poll::Page(Page::Queue));
+        a.finish(page, fail(), false);
+        assert!(a.poll_error.is_some());
+        assert!(a.next_page <= Instant::now() + Duration::from_secs(5));
+        a.finish(stats, Ok(Update::Data(Page::Queue, json!({}))), false);
+        assert!(a.poll_error.is_some());
+        a.finish(page, Ok(Update::Data(a.page, json!({"items":[]}))), false);
+        assert!(a.poll_error.is_none());
+        // A late failure for a page the user has left is irrelevant.
+        a.show(Page::Queue);
+        a.finish(page, fail(), false);
+        assert!(a.poll_error.is_none());
+        // Errors from user actions and expired logins stay.
+        a.finish(None, fail(), false);
+        a.finish(stats, Ok(Update::Data(Page::Queue, json!({}))), false);
+        assert_eq!(a.error, "down");
+        a.finish(Some(Poll::Heartbeat), Err("expired".into()), true);
+        assert!(a.error == "expired" && a.poll_error.is_none());
+    }
+
+    #[test]
+    fn saved_login_is_retried_after_an_outage() {
+        let mut a = App::new(SITE.into());
+        a.finish(Some(Poll::Restore), Err("down".into()), false);
+        assert!(a.next_restore.is_some());
+        press(&mut a, K::F(9));
+        press(&mut a, K::F(2));
+        assert!(!matches!(a.request(), Some(Request::Restore)));
+        press(&mut a, K::Esc);
+        assert!(matches!(a.request(), Some(Request::Restore)));
+        a.finish(
+            Some(Poll::Restore),
+            Ok(Update::User(json!({"username":"x"}))),
+            false,
+        );
+        assert!(a.signed_in() && a.next_restore.is_none());
+    }
+
+    #[test]
+    fn deadlines_use_server_time() {
+        let mut a = App::new(SITE.into());
+        a.update(Update::State(
+            json!({"status":"idle","now":1000.5}),
+            Value::Null,
+        ));
+        assert!((1000..1003).contains(&a.server_time()));
     }
 }
