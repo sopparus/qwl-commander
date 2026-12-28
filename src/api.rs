@@ -137,7 +137,7 @@ impl Api {
     fn heartbeat(&mut self) -> Result<Value> {
         let beat = self.post("/queue/heartbeat", json!({}))?;
         if let Some(own) = &self.own_search
-            && (beat["status"] != "waiting" || *own != Search::from_beat(&beat))
+            && (beat["status"] != "waiting" || !own.same(&Search::from_beat(&beat)))
         {
             self.own_search = None;
         }
@@ -214,12 +214,15 @@ impl Api {
         Ok(match request {
             Page(page) => Update::Data(page, self.get(&page.path())?),
             Restore => {
-                let Some((session, csrf)) = self
-                    .store
-                    .load()
-                    .map_err(|_| "Could not read saved login. Press F2 to sign in.")?
-                else {
-                    return Ok(Update::Guest);
+                let (session, csrf) = match self.store.load() {
+                    Ok(Some(saved)) => saved,
+                    Ok(None) => return Ok(Update::Guest),
+                    Err(_) => {
+                        notify(Update::Warning(
+                            "Could not read saved login. Press F2 to sign in.".into(),
+                        ));
+                        return Ok(Update::Guest);
+                    }
                 };
                 self.session = session;
                 self.csrf = csrf;

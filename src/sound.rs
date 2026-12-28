@@ -12,8 +12,21 @@ const ORGAN: &[u8] = include_bytes!("../assets/ready.mp3");
 // Both MCI and the Linux players need a path. Close the player before
 // removing its temporary file, including on early exits during playback.
 pub struct Playback {
-    _player: Player,
+    player: Player,
     _clip: Option<Clip>,
+}
+#[derive(Debug, PartialEq)]
+// MCI gives no result after playback has started.
+#[cfg_attr(windows, allow(dead_code))]
+pub enum Outcome {
+    Playing,
+    Done,
+    Failed,
+}
+impl Playback {
+    pub fn outcome(&mut self) -> Outcome {
+        self.player.outcome()
+    }
 }
 struct Clip(std::path::PathBuf);
 impl Clip {
@@ -46,7 +59,7 @@ pub fn play() -> Option<Playback> {
     };
     let player = Player::start(clip.as_ref().map_or(&path, |c| &c.0))?;
     Some(Playback {
-        _player: player,
+        player,
         _clip: clip,
     })
 }
@@ -58,6 +71,16 @@ fn embedded_sound_has_a_temporary_lifetime() {
     assert_eq!(std::fs::read(&path).unwrap().as_slice(), ORGAN);
     drop(clip);
     assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_player_that_exits_with_an_error_is_noticed() {
+    for (program, expected) in [("true", Outcome::Done), ("false", Outcome::Failed)] {
+        let mut player = Player(std::process::Command::new(program).spawn().unwrap());
+        let _ = player.0.wait();
+        assert_eq!(player.outcome(), expected);
+    }
 }
 
 #[cfg(windows)]
@@ -84,6 +107,10 @@ impl Player {
         }
         let player = Self;
         mci("play qwlready").then_some(player)
+    }
+    // MCI reports a failure to play right away in start.
+    fn outcome(&mut self) -> Outcome {
+        Outcome::Playing
     }
 }
 
@@ -119,6 +146,14 @@ impl Player {
                 .ok()
                 .map(Self)
         })
+    }
+    // A player can start and still fail, for example without an audio device.
+    fn outcome(&mut self) -> Outcome {
+        match self.0.try_wait() {
+            Ok(None) => Outcome::Playing,
+            Ok(Some(status)) if status.success() => Outcome::Done,
+            _ => Outcome::Failed,
+        }
     }
 }
 

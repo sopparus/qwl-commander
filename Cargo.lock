@@ -542,6 +542,7 @@ dependencies = [
  "base64",
  "crossterm",
  "serde_json",
+ "signal-hook",
  "unicode-width",
  "ureq",
  "windows-sys 0.61.2",

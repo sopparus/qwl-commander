@@ -2,7 +2,7 @@
 //! /pings/targets. qwfwd's SVC_Ping sends a one-byte A2A_ACK.
 use crate::rows;
 use serde_json::{Value, json};
-use std::net::{ToSocketAddrs, UdpSocket};
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
@@ -10,11 +10,18 @@ const PROBES: usize = 10;
 const TIMEOUT: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"\xff\xff\xff\xffk\n";
 
+// QuakeWorld servers speak IPv4. Use IPv6 only for hosts without an A record.
+fn pick(addrs: impl Iterator<Item = SocketAddr>) -> Option<SocketAddr> {
+    let addrs: Vec<_> = addrs.collect();
+    addrs
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or(addrs.first())
+        .copied()
+}
+
 fn measure(host: &str, port: u16) -> io::Result<Vec<f64>> {
-    let addr = (host, port)
-        .to_socket_addrs()?
-        .next()
-        .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    let addr = pick((host, port).to_socket_addrs()?).ok_or(io::ErrorKind::AddrNotAvailable)?;
     let socket = || -> io::Result<UdpSocket> {
         let s = UdpSocket::bind(if addr.is_ipv4() {
             "0.0.0.0:0"
@@ -99,6 +106,14 @@ pub fn sweep(targets: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefers_ipv4() {
+        let v6: SocketAddr = "[::1]:1".parse().unwrap();
+        let v4: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        assert_eq!(pick([v6, v4].into_iter()), Some(v4));
+        assert_eq!(pick([v6].into_iter()), Some(v6));
+        assert_eq!(pick([].into_iter()), None);
+    }
     #[test]
     fn median_with_loss() {
         assert_eq!(median(&mut [3., 80., 2., 1.]), None);

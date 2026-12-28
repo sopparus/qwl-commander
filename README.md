@@ -19,7 +19,7 @@ A lightweight terminal client for [QWLeague](https://qwleague.com). Queue for a 
 
 *The screenshots use sample data from a local match.*
 
-Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is recommended. The app reconnects to https://qwleague.com with your saved session, or starts as a guest. Choose `--dev` for dev.qwleague.com or `--local 8001` for a loopback development API. Use test credentials on local servers.
+Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is recommended. The app reconnects to https://qwleague.com with your saved session, or starts as a guest. If the server cannot be reached at startup, it keeps trying the saved login. Choose `--dev` for dev.qwleague.com or `--local 8001` for a loopback development API. Use test credentials on local servers.
 
 ## Keyboard shortcuts
 
@@ -41,7 +41,7 @@ Use a UTF-8 terminal with at least 68 columns and 18 rows. 80×24 or larger is r
 | V | In F7, open the team voice channel in the Discord app when QWLeague provides the link |
 | F8 | Measure and submit UDP pings when signed in and idle, or view the last readings during a search or match |
 | F9 | Refresh the current page and match status |
-| Ctrl+C, F10 or Q | Quit. The client stays signed in and tries to cancel its own waiting search. It never automatically declines a ready check or abandons a match |
+| Ctrl+C, F10 or Q | Quit. The client stays signed in and tries to cancel its own waiting search. It does the same when the terminal window is closed. It never automatically declines a ready check or abandons a match |
 
 Digits 1–9 also work. Esc closes a dialog or returns to the queue. Ctrl+U clears a login field. AltGr characters such as @ work in both login fields. The connect command contains a personal match token. Keep it private and clear it from your clipboard after use. Windows and WSL use clip.exe. Native Linux uses wl-copy or xclip.
 
@@ -67,7 +67,7 @@ Press **O** for the full QWLeague report, **F3** to play again or **Enter** to d
 
 The ready alert is built into both downloads. It plays once when a new ready check requires your response. Press Enter to accept or D then Y to decline. Responding stops the sound. Press **F7** then **T** outside a match to test it. To override the built-in alert, put your own `ready.mp3` beside the executable.
 
-Windows uses its built-in media API. Linux uses an installed mpg123, gst-play-1.0, ffplay or mpv. If no player starts, the client uses the terminal bell. The embedded clip is written to a temporary file for playback and removed when the player closes.
+Windows uses its built-in media API. Linux uses an installed mpg123, gst-play-1.0, ffplay or mpv. If no player starts or playback fails, the client uses the terminal bell. The embedded clip is written to a temporary file for playback and removed when the player closes.
 
 Organ recording by SandroMaster Music, [Baseball / Hockey Charge Stadium Organ Theme](https://www.youtube.com/watch?v=vb19d08Lnec). Playback is local and requires no YouTube connection.
 
